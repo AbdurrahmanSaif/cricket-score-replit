@@ -1,44 +1,79 @@
-# [Project name]
+# CricBook
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+A complete ball-by-ball cricket scoring mobile app built with Expo SDK 54. Offline-first, no backend, no auth.
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
-- `pnpm run typecheck` — full typecheck across all packages
-- `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
+- Expo workflow auto-starts: `pnpm --filter @workspace/mobile run dev`
+- Scan QR in Expo Go to run on device, or view web preview in the Replit preview pane
 
 ## Stack
 
-- pnpm workspaces, Node.js 24, TypeScript 5.9
-- API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
-- API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+- Expo SDK 54, expo-router v6, TypeScript
+- State: Zustand v5 + immer produce
+- Persistence: expo-sqlite (native) / localStorage (web) — platform-split via `lib/db.ts` + `lib/db.web.ts`
+- Icons: @expo/vector-icons (Feather) + expo-symbols (SF Symbols on iOS)
+- Fonts: Inter (via @expo-google-fonts/inter)
+- Styling: StyleSheet (NO NativeWind)
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+```
+artifacts/mobile/
+  app/
+    _layout.tsx               Root layout: HydrationGate + Stack screens
+    (tabs)/
+      _layout.tsx             3-tab bar: Matches / Teams / Players
+      index.tsx               Matches list with live/completed sections
+      teams.tsx               Teams CRUD
+      players.tsx             Players CRUD with team filter
+    match/
+      new.tsx                 5-step wizard: teams → settings → XI → openers
+      [id].tsx                Live scoring screen (full ball-entry state machine)
+    scorecard/[matchId]/[slug]/[activeTab].tsx  Read-only batting/bowling/info scorecard
+    player/[id]/stats.tsx     Career stats aggregation
+  lib/
+    types.ts                  All data models (Match, InningsState, Ball, Player, Team, …)
+    calc.ts                   Pure scoring functions (batterStats, bowlerStats, oversString, …)
+    utils.ts                  ID generation, slug helpers
+    db.ts                     expo-sqlite synchronous storage adapter (native)
+    db.web.ts                 localStorage storage adapter (web — Metro platform split)
+    store.ts                  Zustand store: 30+ actions, immer produce, persist middleware
+  constants/
+    colors.ts                 Dark cricket theme (light + dark keys)
+  hooks/
+    useColors.ts              Dark-mode-aware color hook
+```
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- **Offline-first**: All state lives in Zustand persisted to SQLite (native) or localStorage (web). No network calls.
+- **Platform-split storage**: `lib/db.ts` (expo-sqlite) vs `lib/db.web.ts` (localStorage). Metro resolves `.web.ts` automatically.
+- **`_hydrated: true` by default**: Since both storage adapters are synchronous, the store is ready before first render. No async hydration gate needed.
+- **Immer produce throughout**: All store mutations use `produce()` for safe immutable updates.
+- **`Ball._pre` field**: Each ball snapshot stores pre-ball state for reliable undo.
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+- Create matches between any two teams with custom overs, toss, and playing XI
+- Ball-by-ball scoring: runs (0–6), wides, no-balls, byes, leg-byes, wickets (6 types), swap strike
+- Live score display: RR, required rate, target, over-by-over ball visualization
+- Undo last ball (full state restoration from `_pre` snapshot)
+- Full scorecard: batting + bowling + match info tabs
+- Player career stats: batting average/SR/high score, bowling average/economy/best figures
+- Teams and Players management with CRUD
 
 ## User preferences
 
-_Populate as you build — explicit user instructions worth remembering across sessions._
+- StyleSheet only (no NativeWind)
+- Dark cricket theme: background `#071407`, primary green `#4ADE80` (dark) / `#166534` (light)
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- `expo-sqlite` v56 has a WASM issue on web → use `lib/db.web.ts` with localStorage
+- Do NOT run `pnpm dev` at workspace root; use the workflow
+- `isLiquidGlassAvailable()` from `expo-glass-effect` gates the iOS 26 NativeTabs layout
+- Wide penalty and no-ball penalty default to 1 run (per cricket rules, not spec default of 0)
 
 ## Pointers
 

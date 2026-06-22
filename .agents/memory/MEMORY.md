@@ -1,0 +1,2 @@
+- [CricBook storage split](cricbook-storage.md) — expo-sqlite WASM fails on web; use lib/db.web.ts (localStorage) as Metro platform split
+- [CricBook hydration](cricbook-hydration.md) — zustand v5 persist fires onRehydrateStorage async even for sync storage; set _hydrated:true by default instead

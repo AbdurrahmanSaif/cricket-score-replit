@@ -1,0 +1,194 @@
+App: Ball-by-ball cricket scoring app. Offline-first, local SQLite storage. No backend, no auth. All data persists locally.
+TECH STACK
+- Expo SDK 52+, expo-router, TypeScript
+- zustand v5 (state) + expo-sqlite (persist)
+- NativeWind (styling, AI handle karega)
+- lucide-react-native (icons, AI handle karega)
+DATA MODELS (src/lib/types.ts)
+type ID = string;
+
+type PlayerRole = "batsman" | "bowler" | "all-rounder" | "wk" | "wk-batsman";
+type BattingStyle = "RHB" | "LHB";
+type BowlingStyle = "RF" | "RM" | "ROB" | "RLB" | "LF" | "LM" | "LO" | "LWS" | "none";
+type ExtraType = "wd" | "nb" | "b" | "lb" | null;
+type WicketType = "bowled" | "caught" | "lbw" | "runout" | "stumped" | "hitwicket" | "retired";
+type MatchStatus = "setup" | "live" | "completed";
+
+interface Player {
+  id: ID; name: string; teamIds: ID[];
+  playerRole?: PlayerRole; battingStyle?: BattingStyle; bowlingStyle?: BowlingStyle;
+}
+
+interface Team {
+  id: ID; name: string; shortName: string; createdAt: number;
+}
+
+interface Ball {
+  runs: number; extra: ExtraType; extraRuns: number; batRuns?: number;
+  isLegalDelivery: boolean; batterId: ID; bowlerId: ID;
+  wicket?: { type: WicketType; outPlayerId: ID; fielderId?: ID };
+  overIndex: number; ballInOver: number; ts: number;
+}
+
+interface InningsState {
+  battingTeamId: ID; bowlingTeamId: ID; battingOrder: ID[]; bowlingXI: ID[];
+  balls: Ball[]; strikerId: ID | null; nonStrikerId: ID | null; bowlerId: ID | null;
+  target?: number; closed: boolean; pendingNewOver?: boolean;
+  previousBowlerId?: ID | null; retiredIds?: ID[];
+}
+
+interface MatchSettings { wideRuns: number; nbRuns: number; allowSingleBatter: boolean; }
+const DEFAULT_SETTINGS: MatchSettings = { wideRuns: 0, nbRuns: 0, allowSingleBatter: false };
+
+interface Match {
+  id: ID; teamAId: ID; teamBId: ID; overs: number;
+  tossWinnerId: ID; tossDecision: "bat" | "bowl";
+  playingXIA: ID[]; playingXIB: ID[];
+  innings: InningsState[]; currentInnings: 0 | 1;
+  status: MatchStatus; result?: string; createdAt: number;
+  settings?: MatchSettings;
+  playerNames?: Record<ID, string>;
+  teamNames?: Record<ID, { name: string; shortName: string }>;
+  slug?: string;
+}
+SCREENS (just names, no UI)
+- app/auth.tsx - Auth screen
+- app/(tabs)/index.tsx - Matches list (live + completed)
+- app/(tabs)/teams.tsx - Team management
+- app/(tabs)/players.tsx - Players list
+- app/match/new.tsx - Create match wizard
+- app/match/[id].tsx - Live scoring + scorecard
+- app/scorecard/[matchId]/[slug]/[activeTab].tsx - Public scorecard (3 tabs)
+- app/player/[id]/stats.tsx - Player career stats
+CORE BUSINESS LOGIC (src/lib/store.ts)
+30 Zustand store actions:
+ 1. addTeam(name, shortName) → create Team, return it
+ 2. renameTeam(id, name, shortName) → update
+ 3. deleteTeam(id) → remove team, remove from all players' teamIds
+ 4. addPlayer({name, teamIds, playerRole, battingStyle, bowlingStyle}) → create, return
+ 5. updatePlayer(id, patch) → update fields
+ 6. deletePlayer(id) → remove
+ 7. playersOf(teamId) → filter players by team
+ 8. addPlayerToTeam(playerId, teamId) → add team to player
+ 9. removePlayerFromTeam(playerId, teamId) → remove team from player
+10. createMatch({teamAId, teamBId, overs, tossWinnerId, tossDecision, playingXIA, playingXIB, strikerId, nonStrikerId, bowlerId, settings?}) → create match with 1st innings, snapshot playerNames + teamNames, set status="live", return match
+11. recordBall(matchId, {runs, extra, wicket?}) → see detailed rules below
+12. undoLastBall(matchId) → reverse last ball completely
+13. continueOver(matchId) → clear pendingNewOver
+14. setBowler(matchId, bowlerId) → set current bowler
+15. setNewBatter(matchId, batterId, "striker"|"nonStriker") → send batter to crease
+16. swapStrike(matchId) → swap striker/nonStriker
+17. replaceBatter(matchId, "striker"|"nonStriker", newId) → replace batter
+18. retireBatter(matchId, batterId) → mark retired hurt
+19. returnRetired(matchId, batterId, "striker"|"nonStriker") → return to crease
+20. updateSettings(matchId, Partial<MatchSettings>) → update
+21. updateOvers(matchId, overs) → change total overs
+22. addPlayerToMatchXI(matchId, teamId, playerId) → add to playing XI + innings orders
+23. startSecondInnings(matchId, {strikerId, nonStrikerId, bowlerId}) → create 2nd inns with target = first inns runs + 1
+24. endInnings(matchId) → force close current innings
+25. endMatch(matchId, reason) → set status=completed, set result text
+26. finalizeMatch(matchId) → mark completed
+27. deleteMatch(id) → remove match
+28. updateMatchFromSync(matchId, data) → merge remote data (for shared scorecard viewing)
+29. mergeEntities({teams?, players?, matches?}) → bulk merge
+30. clearStore() → reset everything
+SCORING RULES (for recordBall)
+ 1. Legal delivery: extra is NOT "wd" and NOT "nb"
+ 2. Over complete: 6 legal deliveries → swap strike, set pendingNewOver = true
+ 3. Wide: extraRuns = settings.wideRuns + batterRuns, batRuns = 0, isLegal = false
+ 4. No-ball: extraRuns = settings.nbRuns, batRuns = batterRuns, isLegal = false
+ 5. Bye: extraRuns = runs, batRuns = 0, isLegal = true
+ 6. Leg-bye: extraRuns = runs, batRuns = 0, isLegal = true
+ 7. Strike rotation: odd total runs (batRuns + byes/legbyes) → swap striker/nonStriker
+ 8. Wicket handling: if outPlayerId === striker → clear strikerId; if === nonStriker → clear nonStrikerId
+ 9. Retired wicket: add to retiredIds array, don't count in wickets tally
+10. Auto-inning close if ANY of:
+- Wickets >= battingOrder.length - 1 (or == battingOrder.length if allowSingleBatter)
+- Legal balls >= overs * 6
+- Target set AND runs >= target
+11. Auto-result (when 2nd inns closes):
+- 2nd runs > 1st runs → "{battingSecond} won by {wktsLeft} wicket(s)"
+- 1st runs > 2nd runs → "{battingFirst} won by {runsMargin} runs"
+- Equal → "Match tied"
+12. Over-end behavior: after 6th legal ball, swap strike, set pendingNewOver, store previousBowlerId
+UNDO RULES (for undoLastBall)
+1. Remove last ball from balls array
+2. Restore striker/nonStriker to pre-ball state
+3. If over ended on that ball: swap strike back, clear pendingNewOver
+4. If wicket: restore dismissed batter to crease position
+5. If retired: remove from retiredIds
+6. Restore bowlerId to pre-ball bowler
+7. Un-close innings and clear result if match was completed
+CALC FUNCTIONS (src/lib/calc.ts)
+inningsRuns(inn: InningsState): number
+inningsWickets(inn: InningsState): number  // excludes retired
+legalBalls(inn: InningsState): number
+oversString(inn: InningsState): string  // e.g. "3.2"
+runRate(inn: InningsState): number
+requiredRate(inn: InningsState, totalOvers: number): number | null
+batterStats(inn, playerId, allPlayers): { playerId, runs, balls, fours, sixes, out, outDesc?, retired?, sr }
+bowlerStats(inn, playerId): { playerId, legalBalls, runsConceded, wickets, maidens, economy, wides, noballs }
+bowlerOversString(stats): string  // e.g. "2.3"
+currentOverBalls(inn): Ball[]
+overSummary(inn, overIndex): { runs, wkts, balls }
+ballLabel(b: Ball): string
+  // "W" if wicket (non-retired), "R" if retired, "Wd[+N]" for wide,
+  // "Nb[+N]" for no-ball, "BN" for bye, "LbN" for leg-bye, else runs string
+yetToBat(inn): string[]  // players in battingOrder who haven't batted yet
+matchResult(match: Match): string | undefined
+UTILITY (src/lib/utils.ts)
+function slugify(text: string): string
+  // lowercase, replace non-alphanumeric with hyphens, trim hyphens
+
+function matchSlug(teamA?: {shortName}, teamB?: {shortName}): string
+  // e.g. "mum-vs-che"
+PERSISTENCE (src/lib/db.ts)
+- Use expo-sqlite for zustand persist middleware
+- Store key: "cricbook-v2"
+- Zustand persist config:
+persist(
+  store,
+  {
+    name: "cricbook-v2",
+    storage: createSQLiteStorageAdapter(), // custom adapter using expo-sqlite
+  }
+)
+- No cloud sync, no Supabase, no network calls
+- onRehydrateStorage → set _hydrated = true flag in store
+FILE STRUCTURE
+app/_layout.tsx
+app/auth.tsx
+app/(tabs)/_layout.tsx
+app/(tabs)/index.tsx
+app/(tabs)/teams.tsx
+app/(tabs)/players.tsx
+app/match/new.tsx
+app/match/[id].tsx
+app/scorecard/[matchId]/[slug]/[activeTab].tsx
+app/player/[id]/stats.tsx
+
+lib/types.ts
+lib/calc.ts
+lib/store.ts
+lib/utils.ts
+lib/db.ts
+
+components/          (AI decides UI components)
+constants/           (AI decides constants)
+
+app.json
+tailwind.config.js
+nativewind-env.d.ts
+INSTRUCTIONS FOR AI
+ 1. Generate complete, working TypeScript code for every file
+ 2. Use expo-router file-based routing
+ 3. Use NativeWind (className) for styling
+ 4. Use zustand with persist backed by expo-sqlite
+ 5. Implement ALL 30 store actions with exact scoring rules
+ 6. Implement ALL calc functions
+ 7. No backend, no Supabase, no cloud - purely offline
+ 8. Everything persists to local SQLite via zustand persist
+ 9. createMatch must snapshot current player names + team names into playerNames and teamNames
+10. recordBall must handle all extra types, over completion, wicket handling, innings close, and result calculation
+11. undoLastBall must perfectly reverse all effects
+12. Types file must contain ALL interfaces and type aliases exactly as specified
