@@ -92,9 +92,9 @@ export default function NewMatchScreen() {
       case 1:
         return !!tossWinnerId && overs >= 1;
       case 2:
-        return xia.length >= 2 && xib.length >= 2;
+        return xia.length >= 2;
       case 3:
-        return firstBatXI.length >= 2 && firstBowlXI.length >= 1;
+        return xib.length >= 2;
       case 4:
         return !!strikerId && !!nonStrikerId && !!openingBowlerId && strikerId !== nonStrikerId;
       default:
